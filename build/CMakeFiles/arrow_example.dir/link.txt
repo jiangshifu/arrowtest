@@ -1,0 +1,1 @@
+/usr/bin/c++ CMakeFiles/arrow_example.dir/main.cpp.o -o arrow_example  -Wl,-rpath,/usr/local/lib /usr/local/lib/libparquet.so.1500.0.0 /usr/local/lib/libarrow.so.1500.0.0 

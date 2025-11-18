@@ -1,0 +1,188 @@
+#include <iostream>
+#include <memory>
+#include <vector>
+
+#include <arrow/api.h>
+#include <arrow/io/api.h>
+#include <arrow/ipc/api.h>
+
+using namespace arrow;
+
+// 创建示例数据表格
+std::shared_ptr<arrow::Table> CreateSampleTable() {
+    // 创建整数列
+    arrow::Int64Builder int_builder;
+    int_builder.Append(1);
+    int_builder.Append(2);
+    int_builder.Append(3);
+    int_builder.Append(4);
+    
+    std::shared_ptr<arrow::Array> int_array;
+    int_builder.Finish(&int_array);
+    
+    // 创建字符串列
+    arrow::StringBuilder str_builder;
+    str_builder.Append("Alice");
+    str_builder.Append("Bob");
+    str_builder.Append("Charlie");
+    str_builder.Append("David");
+    
+    std::shared_ptr<arrow::Array> str_array;
+    str_builder.Finish(&str_array);
+    
+    // 创建双精度浮点数列
+    arrow::DoubleBuilder double_builder;
+    double_builder.Append(10.5);
+    double_builder.Append(20.3);
+    double_builder.Append(30.7);
+    double_builder.Append(40.1);
+    
+    std::shared_ptr<arrow::Array> double_array;
+   double_builder.Finish(&double_array);
+    
+    // 定义 schema
+    auto schema = arrow::schema({
+        arrow::field("id", arrow::int64()),
+        arrow::field("name", arrow::utf8()),
+        arrow::field("score", arrow::float64())
+    });
+    
+    // 创建表格
+    return arrow::Table::Make(schema, {int_array, str_array, double_array});
+}
+
+// 打印表格内容
+void PrintTable(const std::shared_ptr<arrow::Table>& table) {
+    std::cout << "Table contents:" << std::endl;
+    std::cout << "Number of rows: " << table->num_rows() << std::endl;
+    std::cout << "Number of columns: " << table->num_columns() << std::endl;
+    
+    // 打印列信息
+    for (int i = 0; i < table->num_columns(); ++i) {
+        auto column = table->column(i);
+
+
+        std::cout << "Column " << i << ": "
+                  << " (" << column->type()->ToString() << ")" << std::endl;
+    }
+    
+    // 打印数据
+    std::cout << "\nData:" << std::endl;
+    for (int i = 0; i < table->num_columns(); ++i) {
+        auto chunked_array = table->column(i);
+        auto column_name = table->schema()->field(i)->name();
+        
+        std::cout << column_name << ": ";
+        for (int chunk = 0; chunk < chunked_array->num_chunks(); ++chunk) {
+            auto array = chunked_array->chunk(chunk);
+            
+            // 根据类型打印数据
+            if (array->type_id() == Type::INT64) {
+                auto int_array = std::static_pointer_cast<Int64Array>(array);
+                for (int64_t j = 0; j < int_array->length(); ++j) {
+                    std::cout << int_array->Value(j) << " ";
+                }
+            } else if (array->type_id() == Type::STRING) {
+                auto str_array = std::static_pointer_cast<StringArray>(array);
+                for (int64_t j = 0; j < str_array->length(); ++j) {
+                    std::cout << str_array->GetString(j) << " ";
+                }
+            } else if (array->type_id() == Type::DOUBLE) {
+                auto double_array = std::static_pointer_cast<DoubleArray>(array);
+                for (int64_t j = 0; j < double_array->length(); ++j) {
+                    std::cout << double_array->Value(j) << " ";
+                }
+            }
+        }
+        std::cout << std::endl;
+    }
+}
+
+// 序列化表格到内存缓冲区
+arrow::Result<std::shared_ptr<arrow::Buffer>> SerializeTable(
+    const std::shared_ptr<arrow::Table>& table) {
+    
+    // 创建内存输出流
+    ARROW_ASSIGN_OR_RAISE(auto sink, arrow::io::BufferOutputStream::Create());
+    
+    // 创建写入器
+    ARROW_ASSIGN_OR_RAISE(auto writer, 
+                         arrow::ipc::MakeStreamWriter(sink, table->schema()));
+    
+    // 写入表格
+    ARROW_RETURN_NOT_OK(writer->WriteTable(*table));
+    ARROW_RETURN_NOT_OK(writer->Close());
+    
+    // 获取缓冲区
+    return sink->Finish();
+}
+
+// 从缓冲区反序列化表格
+arrow::Result<std::shared_ptr<arrow::Table>> DeserializeTable(
+    const std::shared_ptr<arrow::Buffer>& buffer) {
+    
+    // 创建内存输入流
+    auto reader = std::make_shared<arrow::io::BufferReader>(buffer);
+    
+    // 创建读取器
+    ARROW_ASSIGN_OR_RAISE(auto ipc_reader, arrow::ipc::RecordBatchStreamReader::Open(reader));
+    
+    // 读取所有记录批次并组合成表格
+    std::vector<std::shared_ptr<arrow::RecordBatch>> batches;
+    while (true) {
+        ARROW_ASSIGN_OR_RAISE(auto batch, ipc_reader->Next());
+        if (!batch) break;
+        batches.push_back(batch);
+    }
+    
+    return arrow::Table::FromRecordBatches(batches);
+}
+
+int main() {
+
+
+    // std::cout << "=== Apache Arrow C++ 示例 ===" << std::endl;
+    //
+    // // 1. 创建示例表格
+    // auto table = CreateSampleTable();
+    // std::cout << "\n1. 原始表格:" << std::endl;
+    // PrintTable(table);
+    //
+    // // 2. 序列化表格
+    // auto serialized_result = SerializeTable(table);
+    // if (!serialized_result.ok()) {
+    //     std::cerr << "序列化失败: " << serialized_result.status().ToString() << std::endl;
+    //     return 1;
+    // }
+    //
+    // auto buffer = *serialized_result;
+    // std::cout << "\n2. 序列化完成，缓冲区大小: " << buffer->size() << " 字节" << std::endl;
+    //
+    // // 3. 反序列化表格
+    // auto deserialized_result = DeserializeTable(buffer);
+    // if (!deserialized_result.ok()) {
+    //     std::cerr << "反序列化失败: " << deserialized_result.status().ToString() << std::endl;
+    //     return 1;
+    // }
+    //
+    // auto deserialized_table = *deserialized_result;
+    // std::cout << "\n3. 反序列化后的表格:" << std::endl;
+    // PrintTable(deserialized_table);
+    //
+    // // 4. 演示选择操作
+    // std::cout << "\n4. 数据操作演示:" << std::endl;
+    //
+    // // 选择特定列
+    // auto selected_columns = {0, 1}; // 选择 id 和 name 列
+    // auto selected_table = table->SelectColumns(selected_columns).ValueOrDie();
+    // std::cout << "选择 id 和 name 列后的表格:" << std::endl;
+    // PrintTable(selected_table);
+    //
+    // // 获取切片
+    // auto sliced_table = table->Slice(1, 2); // 从索引1开始取2行
+    // std::cout << "\n切片表格(从第1行开始取2行):" << std::endl;
+    // PrintTable(sliced_table);
+    
+    return 0;
+}
+
